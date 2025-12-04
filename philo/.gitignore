@@ -1,0 +1,36 @@
+# Build artefacts
+*.o
+philo
+
+# Logs and test outputs
+logs/
+exits/
+valgrind_reports/
+*.log
+
+# Editor and OS
+.vscode/
+*.swp
+.DS_Store
+
+# Temporary and backup
+*~
+*.tmp
+
+# Ignore binaries and object files anywhere
+**/*.o
+**/philo
+
+# Avoid committing compiled test outputs
+philo/exits/
+philo/logs/
+philo/valgrind_reports/
+
+# Ignore compiled objects in project root
+/*.o
+
+# If you generate coverage or other reports
+coverage/
+
+# CTags
+tags

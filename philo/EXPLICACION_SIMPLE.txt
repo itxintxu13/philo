@@ -1,0 +1,169 @@
+EXPLICACION SIMPLE DEL PROYECTO philo
+
+Objetivo del documento
+---------------------
+Poner en un solo fichero una explicación clara y muy simple (pseudocódigo paso a paso) de las partes esenciales del proyecto "philo" para que puedas estudiarlo y entender el flujo sin líos.
+
+Resumen en 1 línea
+------------------
+N hilos (filósofos) comparten N tenedores (mutex). Cada filósofo: coger dos tenedores, comer, soltar tenedores, dormir, pensar. Un hilo watcher vigila muertes y finalización.
+
+INSTRUCCIONES DE LECTURA
+------------------------
+Leer en este orden: `philo.h` → `main.c` → `parsing.c` → `threads.c` → `checker.c` → `auxiliars.c` → `exit.c` → `others.c`.
+
+PSEUDOCÓDIGO MUY SIMPLE (línea a línea)
+--------------------------------------
+1) main (archivo: main.c)
+- Objetivo: preparar todo y arrancar la simulación.
+- Pseudocódigo:
+  crear estructura global p
+  si parsing(argv, p) falla => mostrar error y salir
+  start_threads(p)   // arranca hilos
+  free_memory(p)
+  terminar
+
+2) parsing (parsing.c / parsing_utils.c)
+- Objetivo: leer argumentos, reservar memoria e iniciar mutexes.
+- Pseudocódigo:
+  comprobar que argv son números válidos
+  p->num_philos = atoi(argv[1])
+  p->time_to_die = atoi(argv[2])
+  p->time_to_eat = atoi(argv[3])
+  p->time_to_sleep = atoi(argv[4])
+  si argv[5] existe: p->max_meals = atoi(argv[5])
+  p->initial_time = ahora()
+  reservar p->philos (array de num_philos)
+  reservar p->forks (array de num_philos mutex)
+  inicializar cada mutex de forks
+  inicializar write_mutex, eat_mutex, end_condition_mutex
+  para cada filósofo i:
+    p->philos[i].id = i+1
+    p->philos[i].last_meal = p->initial_time
+    p->philos[i].times_eaten = 0
+
+3) start_threads (threads.c / threads_utils.c)
+- Objetivo: crear hilos filósofos y watcher.
+- Pseudocódigo:
+  si p->num_philos == 1:
+    one_philo(p) // caso especial
+    volver
+  crear hilo watcher -> checker_routine(p)
+  para i en 0..num_philos-1:
+    crear hilo p->philos[i].thread -> philo_routine(&p->philos[i])
+    (opcional) usleep(100) // pequeño retraso
+  para i en 0..num_philos-1: pthread_join(p->philos[i].thread)
+  pthread_join(watcher_thread)
+
+4) philo_routine (threads.c)
+- Objetivo: ciclo vida del filósofo.
+- Pseudocódigo:
+  while not check_end_condition(p):
+    philo_eat(ph)
+    ph_print(ph, "is sleeping")
+    ph_usleep(p->time_to_sleep)
+    ph_print(ph, "is thinking")
+  return
+
+5) philo_eat (threads.c) — parte crítica
+- Objetivo: coger dos tenedores y comer sin introducir condiciones de carrera o deadlock.
+- Pseudocódigo:
+  left = ph->id - 1
+  right = ph->id % p->num_philos
+  // evitar deadlock: cambiar orden según id par/impar
+  if ph->id % 2 == 0:
+    pthread_mutex_lock(&p->forks[right])
+    ph_print(ph, "has taken a fork")
+    pthread_mutex_lock(&p->forks[left])
+    ph_print(ph, "has taken a fork")
+  else:
+    pthread_mutex_lock(&p->forks[left])
+    ph_print(ph, "has taken a fork")
+    pthread_mutex_lock(&p->forks[right])
+    ph_print(ph, "has taken a fork")
+
+  // actualizar estado protegido por eat_mutex
+  pthread_mutex_lock(&p->eat_mutex)
+  ph->last_meal = ahora()
+  ph->times_eaten += 1
+  ph->eating = true
+  pthread_mutex_unlock(&p->eat_mutex)
+
+  ph_print(ph, "is eating")
+  ph_usleep(p->time_to_eat)
+
+  pthread_mutex_lock(&p->eat_mutex)
+  ph->eating = false
+  pthread_mutex_unlock(&p->eat_mutex)
+
+  pthread_mutex_unlock(&p->forks[left])
+  pthread_mutex_unlock(&p->forks[right])
+
+6) checker_routine (checker.c)
+- Objetivo: vigilar si algún filósofo muere o si todos han comido suficiente.
+- Pseudocódigo:
+  while not p->end_condition:
+    for cada ph en p->philos:
+      pthread_mutex_lock(&p->eat_mutex)
+      time_since = ahora() - ph->last_meal
+      is_eating = ph->eating
+      pthread_mutex_unlock(&p->eat_mutex)
+
+      if not is_eating and time_since > p->time_to_die:
+        ph_print(ph, "died")
+        activar end_condition (p->end_condition = true)
+        return
+
+    if p->max_meals > 0:
+      all_full = true
+      for ph en p->philos:
+        pthread_mutex_lock(&p->eat_mutex)
+        if ph->times_eaten < p->max_meals:
+          all_full = false
+        pthread_mutex_unlock(&p->eat_mutex)
+        if not all_full: break
+      if all_full:
+        activar end_condition
+        return
+
+    usleep(1000) // dormir breve intervalo para no usar 100% CPU
+
+7) ph_print y ph_usleep (auxiliars.c)
+- ph_print(ph, msg):
+  pthread_mutex_lock(&p->write_mutex)
+  if not p->end_condition or msg == "died":
+    imprimir (ahora() - p->initial_time), ph->id, msg
+  pthread_mutex_unlock(&p->write_mutex)
+
+- ph_usleep(ms):
+  start = ahora()
+  while ahora() - start < ms:
+    usleep(200)
+
+8) free_memory / ph_error (exit.c)
+- ph_error(p, msg): imprimir msg en stderr y llamar a free_memory(p)
+- free_memory(p):
+  destruir cada mutex de forks
+  destruir write_mutex, eat_mutex, end_condition_mutex (si inicializados)
+  liberar arrays (forks, philos)
+  liberar p
+
+CASO ESPECIAL: 1 FILÓSOFO (others.c)
+- one_philo(p):
+  tomar el único fork
+  ph_print("has taken a fork")
+  ph_usleep(p->time_to_die) // no puede tomar segundo fork, morirá
+  ph_print("died")
+
+EJEMPLOS RÁPIDOS (para probar)
+- Compilar: make
+- Ejecutar demo: ./philo 5 800 200 200
+- Valgrind corto (ya tienes un informe en valgrind_reports):
+  valgrind --leak-check=full ./philo 5 1 1 1
+
+CONSEJOS DE ESTUDIO
+- Marca en el código real dónde están: los locks/unlocks en philo_eat y las actualizaciones de last_meal en eat_mutex.
+- Entiende bien checker_routine: es la que decide la muerte y la parada
+- Si algo no entiendes, dime la función y la traduzco línea a línea.
+
+FIN
